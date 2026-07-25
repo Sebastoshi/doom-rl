@@ -1,10 +1,11 @@
 r"""
 Record the trained agent playing -- an MP4 and a looping GIF for the write-up.
 
-Loads a checkpoint, plays a handful of episodes greedily (well, sampled -- Doom is
-stochastic and a little exploration looks more natural), and writes the raw game
-frames to video. This is what goes on the website: the agent playing, no live
-inference plumbing required.
+Loads a checkpoint and plays a few episodes. The game renders in COLOUR at a decent
+resolution (that's the video), and the policy's grayscale 84x84 / 4-frame-stack input
+is derived from those colour frames in Python each step -- so one game gives both the
+nice recording and the observation the network was trained on. No live-inference
+plumbing: this is just the agent playing, captured to video.
 
   python record.py                                  # defend_the_center
   python record.py --scenario deadly_corridor --episodes 4
@@ -15,19 +16,16 @@ import argparse
 import numpy as np
 import torch
 import imageio.v2 as imageio
-
-from doom_env import DoomEnv, STACK, FRAME_SKIP
-from ppo import ActorCritic
 import vizdoom as vzd
 
+from doom_env import STACK, FRAME_SKIP, RES, _resize
+from ppo import ActorCritic
 
-def high_res_frame(game):
-    """Grab the current full-colour screen for a nice-looking recording."""
-    st = game.get_state()
-    if st is None:
-        return None
-    buf = st.screen_buffer                      # (3, H, W) in CRCGCB
-    return np.transpose(buf, (1, 2, 0))         # -> (H, W, 3)
+
+def to_obs_frame(rgb):
+    """Colour (H, W, 3) -> grayscale, downsized (84, 84) uint8 for the policy."""
+    gray = (0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]).astype(np.uint8)
+    return _resize(gray)
 
 
 def main():
@@ -42,37 +40,45 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # env for the policy (downsampled obs) + colour frames for the video
-    env = DoomEnv(args.scenario)
-    env.game.set_screen_format(vzd.ScreenFormat.CRCGCB)      # colour for recording
-    env.game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
-    env.game.init(); env.game.close(); env.game.init()
+    game = vzd.DoomGame()
+    game.load_config(os.path.join(vzd.scenarios_path, f"{args.scenario}.cfg"))
+    game.set_window_visible(False)
+    game.set_screen_format(vzd.ScreenFormat.RGB24)               # (H, W, 3) colour
+    game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
+    game.init()
+    n = game.get_available_buttons_size()
+    actions = np.eye(n, dtype=np.uint8).tolist()
 
-    net = ActorCritic(STACK, env.num_actions).to(device)
+    net = ActorCritic(STACK, n).to(device)
     net.load_state_dict(torch.load(os.path.join(run_dir, "model.pt"), map_location=device))
     net.eval()
 
     frames, returns = [], []
     for ep in range(args.episodes):
-        obs = env.reset(); done = False; ep_ret = 0.0
-        while not done:
-            fr = high_res_frame(env.game)
-            if fr is not None:
-                frames.append(fr)
+        game.new_episode()
+        rgb = game.get_state().screen_buffer
+        stack = np.repeat(to_obs_frame(rgb)[None], STACK, axis=0)  # (STACK, 84, 84)
+        ep_ret = 0.0
+        while not game.is_episode_finished():
+            frames.append(rgb.copy())
             with torch.no_grad():
-                a, _, _ = net.act(torch.as_tensor(obs[None], device=device))
-            obs, r, done = env.step(int(a.item()))
-            ep_ret += r
+                a, _, _ = net.act(torch.as_tensor(stack[None], device=device))
+            ep_ret += game.make_action(actions[int(a.item())], FRAME_SKIP)
+            st = game.get_state()
+            if st is not None:
+                rgb = st.screen_buffer
+                stack = np.roll(stack, -1, axis=0)
+                stack[-1] = to_obs_frame(rgb)
         returns.append(ep_ret)
         print(f"  episode {ep+1}: return {ep_ret:.1f}")
-    env.close()
+    game.close()
 
     mp4 = os.path.join(args.out, f"{args.scenario}.mp4")
     gif = os.path.join(args.out, f"{args.scenario}.gif")
     imageio.mimwrite(mp4, frames, fps=args.fps, quality=8)
-    # smaller, looping gif (every 2nd frame, capped length) for the web
-    imageio.mimwrite(gif, frames[::2][:600], fps=args.fps // 2, loop=0)
-    print(f"mean return over {args.episodes} eps: {np.mean(returns):.1f}")
+    imageio.mimwrite(gif, frames[::2][:600], fps=max(args.fps // 2, 10), loop=0)
+    print(f"mean return over {args.episodes} eps: {np.mean(returns):.1f}  "
+          f"(best {np.max(returns):.0f})")
     print(f"saved -> {mp4}  and  {gif}  ({len(frames)} frames)")
 
 
