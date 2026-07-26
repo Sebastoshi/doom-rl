@@ -4,3 +4,9 @@ __pycache__/
 _train.log
 runs/**/log.csv
 media/*.mp4
+
+runs/**/checkpoints/
+runs/**/godview_trajs.pkl
+_vizdoom.ini
+_train*.log
+media/*.gif

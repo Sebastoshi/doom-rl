@@ -18,7 +18,7 @@ import torch
 import imageio.v2 as imageio
 import vizdoom as vzd
 
-from doom_env import STACK, FRAME_SKIP, RES, _resize
+from doom_env import STACK, FRAME_SKIP, RES, _resize, ACTION_SETS
 from ppo import ActorCritic
 
 
@@ -47,9 +47,13 @@ def main():
     game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
     game.init()
     n = game.get_available_buttons_size()
-    actions = np.eye(n, dtype=np.uint8).tolist()
+    if args.scenario in ACTION_SETS:                     # curated combined-button actions
+        actions = [[1 if i in combo else 0 for i in range(n)] for combo in ACTION_SETS[args.scenario]]
+    else:
+        actions = np.eye(n, dtype=np.uint8).tolist()
+    num_actions = len(actions)
 
-    net = ActorCritic(STACK, n).to(device)
+    net = ActorCritic(STACK, num_actions).to(device)
     net.load_state_dict(torch.load(os.path.join(run_dir, "model.pt"), map_location=device))
     net.eval()
 

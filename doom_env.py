@@ -24,6 +24,18 @@ FRAME_SKIP = 4          # tics each chosen action is repeated
 STACK = 4               # frames stacked into one observation
 RES = (84, 84)          # downsampled observation size (H, W)
 
+# Curated discrete action sets. Movement scenarios need COMBINED buttons (advance while
+# shooting / turning), which a plain one-hot-per-button set can't express. Each action is
+# a list of button indices to press together. A scenario not listed falls back to one
+# action per available button (fine for the turret-style defend_the_center).
+#   deadly_corridor buttons: [L, R, ATTACK, FWD, BACK, TURN_L, TURN_R]  (indices 0..6)
+ACTION_SETS = {
+    "deadly_corridor": [[3], [3, 2], [3, 5], [3, 6], [2], [5], [6], [4]],
+    #                    fwd  fwd+atk fwd+TL fwd+TR  atk  TL   TR   back
+}
+# per-scenario reward scaling to keep PPO's value targets well-conditioned
+REWARD_SCALE = {"deadly_corridor": 0.01}
+
 
 def _resize(gray):
     """Nearest-neighbour downsample a (H, W) uint8 frame to RES, no extra deps."""
@@ -46,9 +58,13 @@ class DoomEnv:
         game.init()
         self.game = game
         n = game.get_available_buttons_size()
-        # one discrete action per button (turn-left, turn-right, attack, ...)
-        self.actions = np.eye(n, dtype=np.uint8).tolist()
-        self.num_actions = n
+        if scenario in ACTION_SETS:                       # curated combined-button actions
+            self.actions = [[1 if i in combo else 0 for i in range(n)]
+                            for combo in ACTION_SETS[scenario]]
+        else:                                             # one discrete action per button
+            self.actions = np.eye(n, dtype=np.uint8).tolist()
+        self.num_actions = len(self.actions)
+        self.reward_scale = REWARD_SCALE.get(scenario, 1.0)
         self._stack = np.zeros((STACK, *RES), dtype=np.uint8)
 
     def _obs(self):
@@ -63,7 +79,7 @@ class DoomEnv:
         return self._stack.copy()
 
     def step(self, action):
-        reward = self.game.make_action(self.actions[action], FRAME_SKIP)
+        reward = self.game.make_action(self.actions[action], FRAME_SKIP) * self.reward_scale
         done = self.game.is_episode_finished()
         if not done:
             f = self._obs()

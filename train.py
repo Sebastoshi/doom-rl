@@ -92,6 +92,10 @@ def main():
             _plot(log_rows, run_dir, args.scenario)      # refresh curve so long runs are monitorable
             with open(os.path.join(run_dir, "log.csv"), "w", newline="") as f:
                 w = csv.writer(f); w.writerow(["steps", "ep_return", "entropy", "v_loss"]); w.writerows(log_rows)
+        # keep numbered snapshots (~every 250K steps) so training progression can be replayed
+        if steps // 250_000 != (steps - N * T) // 250_000:
+            ck = os.path.join(run_dir, "checkpoints"); os.makedirs(ck, exist_ok=True)
+            torch.save(agent.net.state_dict(), os.path.join(ck, f"step_{steps//1000:04d}k.pt"))
 
     # ---- save model, log, reward curve ----
     torch.save(agent.net.state_dict(), os.path.join(run_dir, "model.pt"))
