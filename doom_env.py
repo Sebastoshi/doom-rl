@@ -99,9 +99,11 @@ class VecDoom:
     between ~10 and ~100+ steps/sec here.
     """
 
-    def __init__(self, num_envs=8, scenario=DEFAULT_SCENARIO, seed=0):
+    def __init__(self, num_envs=8, scenario=DEFAULT_SCENARIO, seed=0, env_factory=None):
         from concurrent.futures import ThreadPoolExecutor
-        self.envs = [DoomEnv(scenario, seed=seed + i) for i in range(num_envs)]
+        # env_factory(seed) lets other tasks (e.g. the full E1M1 level) reuse this runner
+        make = env_factory if env_factory is not None else (lambda s: DoomEnv(scenario, seed=s))
+        self.envs = [make(seed + i) for i in range(num_envs)]
         self.num_envs = num_envs
         self.num_actions = self.envs[0].num_actions
         self.ep_return = np.zeros(num_envs, dtype=np.float64)  # running episode reward

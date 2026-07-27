@@ -10,3 +10,5 @@ runs/**/godview_trajs.pkl
 _vizdoom.ini
 _train*.log
 media/*.gif
+runs/**/ckpt.pt
+wads_*.WAD
